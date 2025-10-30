@@ -11,8 +11,7 @@ module load StdEnv/2023
 module load python/3.10
 module load mujoco/3.0.1
 
-source /home/yingyue/scratch/metavenv/bin/activate
-
+source ~/llmr/bin/activate
 
 python ./run_metaworld/sac.py --env_id button-press-v3  \
         --train_num 8 --eval_num 5 --eval_freq 16_000 --max_episode_steps 500 \
