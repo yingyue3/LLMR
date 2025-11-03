@@ -32,3 +32,6 @@ wandb offline
 # Submit jobs and run the test in metaworld
 cd LLMR/text2reward
 sbatch run.sh
+
+# sync the results
+wandb sync -e <team name> <path>

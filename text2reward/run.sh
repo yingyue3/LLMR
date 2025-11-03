@@ -15,7 +15,17 @@ source /home/yingyue/scratch/metavenv/bin/activate
 
 wandb offline
 
-python ./run_metaworld/sac.py --env_id button-press-v3  \
+python ./run_metaworld/sac.py --env_id window-open-v3  \
         --train_num 8 --eval_num 5 --eval_freq 16_000 --max_episode_steps 500 \
         --train_max_steps 1_000_000 --seed 12345 --exp_name zero-shot \
-        --reward_path ./reward_generation/results/gpt-4/metaworld-zeroshot/button-press-v3/specific.py
+        --reward_path ./reward_generation/results/gpt-4/metaworld-zeroshot/button-press-v3/specific.py \
+        --model_name gemini-2.5-flash
+done
+
+
+
+
+
+
+
+

@@ -102,6 +102,7 @@ if __name__ == '__main__':
     parser.add_argument('--project_name', type=str, default="metaworld")
     parser.add_argument('--exp_name', type=str, default="oracle")
     parser.add_argument('--reward_path', type=str, default=None)
+    parser.add_argument('--model_name', type=str, default="gemini-2.5-flash")
 
     args = parser.parse_args()
 
@@ -148,14 +149,11 @@ if __name__ == '__main__':
 
     # set up sac algorithm
     policy_kwargs = dict(net_arch=[256, 256, 256])
-    print("check point 1")
     model = SAC("MlpPolicy", env, policy_kwargs=policy_kwargs, verbose=1, batch_size=512, gamma=0.99, target_update_interval=2,
-                learning_rate=0.0003, tau=0.005, learning_starts=4000, ent_coef='auto_0.1', tensorboard_log="./logs")
-    print("check point 2")
+                learning_rate=0.0003, tau=0.005, learning_starts=4000, ent_coef='auto_0.1', tensorboard_log="./logs"))
     model.learn(args.train_max_steps, callback=[eval_callback, WandbCallback(verbose=2)])
-    print("check point 3")
-    model.save("./logs/latest_model_" + args.env_id[:-2] + args.exp_name)
-    print("check point 4")
+    model.save("./logs/latest_model_" + args.env_id[:-2] + args.exp_name + args.model_name)
+
 
     # print("training done, rendering...")
     # env.render_mode = "human"
