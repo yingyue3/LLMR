@@ -8,7 +8,10 @@ import openai
 from openai import OpenAI
 from google import genai
 
-from post_process import RewardFunctionConverter
+import sys
+import os
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from single_flow.post_process import RewardFunctionConverter
 
 
 class HuggingFaceLLM:

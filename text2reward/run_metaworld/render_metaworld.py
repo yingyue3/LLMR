@@ -47,33 +47,59 @@ class ContinuousTaskWrapper(gym.Wrapper):
 
     def reset(self, **kwargs):
         self._elapsed_steps = 0
-        if hasattr(super(), 'reset'):
-            self.pre_obs = super().reset(**kwargs)
+        result = super().reset(**kwargs)
+        # Handle gymnasium API (returns tuple) and gym API (returns single value)
+        if isinstance(result, tuple):
+            self.pre_obs, info = result
+            return self.pre_obs, info
         else:
-            self.pre_obs = super().reset()
-        return self.pre_obs
+            self.pre_obs = result
+            return self.pre_obs
     
     def step(self, action):
-        ob, rew, done, info = super().step(action)
+        # Handle gymnasium API (5 values) and gym API (4 values)
+        result = super().step(action)
+        if len(result) == 5:
+            ob, rew, terminated, truncated, info = result
+            done = terminated or truncated
+        else:
+            ob, rew, done, info = result
+            terminated = done
+            truncated = False
+        
         self._elapsed_steps += 1
         if self._elapsed_steps >= self._max_episode_steps:
-            done = True
+            terminated = True
+            truncated = True
             info["TimeLimit.truncated"] = True
         else:
-            done = False
             info["TimeLimit.truncated"] = False
-        return ob, rew, done, info
+        
+        # Return in gymnasium format (5 values)
+        done = terminated or truncated
+        return ob, rew, terminated, truncated, info
 
 
 class SuccessInfoWrapper(gym.Wrapper):
     """Wrapper that adds success information."""
     
     def step(self, action):
-        ob, rew, done, info = super().step(action)
+        # Handle gymnasium API (5 values) and gym API (4 values)
+        result = super().step(action)
+        if len(result) == 5:
+            ob, rew, terminated, truncated, info = result
+        else:
+            ob, rew, done, info = result
+            terminated = done
+            truncated = False
+        
         info["is_success"] = info.get("success", False)
         if info["is_success"]:
-            done = True
-        return ob, rew, done, info
+            terminated = True
+        
+        # Return in gymnasium format (5 values)
+        done = terminated or truncated
+        return ob, rew, terminated, truncated, info
 
 
 class MetaWorldRenderer:
@@ -84,19 +110,33 @@ class MetaWorldRenderer:
         self.env_id = env_id
         self.model_path = model_path
         self.max_episode_steps = max_episode_steps
-        self.render_mode = render_mode
+        
+        # Auto-detect headless environment and switch to rgb_array if needed
+        if render_mode == "human" and not os.environ.get("DISPLAY"):
+            print("No DISPLAY variable detected. Switching to rgb_array rendering mode.")
+            self.render_mode = "rgb_array"
+        else:
+            self.render_mode = render_mode
+        
         self.model = None
         self.env = None
         
         # Video recording settings
         self.video_writer = None
         self.video_frames = []
-        self.record_video = False
+        self.record_video = True
         self.video_path = None
         
     def setup_environment(self):
         """Setup the MetaWorld environment."""
         print(f"Setting up environment: {self.env_id}")
+        
+        # Set MuJoCo to use offscreen rendering if DISPLAY is not available
+        if not os.environ.get("DISPLAY"):
+            # Try osmesa first, then egl for headless rendering
+            if "MUJOCO_GL" not in os.environ:
+                os.environ["MUJOCO_GL"] = "osmesa"
+                print("Setting MUJOCO_GL=osmesa for headless rendering")
         
         # Validate environment ID
         if self.env_id not in ALL_V3_ENVIRONMENTS.keys():
@@ -108,8 +148,9 @@ class MetaWorldRenderer:
         
         try:
             # Try gymnasium API first (for newer MetaWorld versions)
-            env = gym.make(f"Meta-World/MT1", env_name=self.env_id, render_mode=self.render_mode)
-            print("Using gymnasium API")
+            # Always use rgb_array for offscreen rendering to avoid GLFW issues in headless environments
+            env = gym.make(f"Meta-World/MT1", env_name=self.env_id, render_mode="rgb_array")
+            print(f"Using gymnasium API with render_mode=rgb_array (offscreen)")
         except Exception as e:
             print(f"Gymnasium API failed: {e}")
             print("Falling back to direct MetaWorld API")
@@ -119,9 +160,9 @@ class MetaWorldRenderer:
             env._freeze_rand_vec = False
             env._set_task_called = True
             
-            # Enable rendering if supported
+            # Enable rendering if supported - use rgb_array for offscreen
             if hasattr(env, 'render_mode'):
-                env.render_mode = self.render_mode
+                env.render_mode = "rgb_array"
         
         # Apply wrappers
         env = ContinuousTaskWrapper(env, self.max_episode_steps)
@@ -184,8 +225,14 @@ class MetaWorldRenderer:
                 # Random action if no model
                 action = self.env.action_space.sample()
             
-            # Step environment
-            obs, reward, done, info = self.env.step(action)
+            # Step environment - handle gymnasium API (5 values) and gym API (4 values)
+            result = self.env.step(action)
+            if len(result) == 5:
+                obs, reward, terminated, truncated, info = result
+                done = terminated or truncated
+            else:
+                obs, reward, done, info = result
+            
             if isinstance(obs, tuple):
                 obs = obs[0]  # Handle gymnasium API
             
@@ -198,27 +245,35 @@ class MetaWorldRenderer:
                 print(f"Success achieved at step {episode_length}!")
             
             # Render frame
-            if self.render_mode == "human":
-                self.env.render()
-                time.sleep(0.01)  # Small delay for visualization
-            elif self.render_mode == "rgb_array":
-                frame = self.env.render()
-                if frame is not None:
-                    if self.record_video:
-                        self.video_frames.append(frame)
-                    else:
-                        # Display frame using OpenCV
+            frame = self.env.render()
+            if frame is not None:
+                if self.record_video:
+                    self.video_frames.append(frame)
+                elif self.render_mode == "human":
+                    # Try to display frame using OpenCV (works in headless too if X11 forwarding is available)
+                    try:
                         cv2.imshow('MetaWorld', frame)
                         if cv2.waitKey(1) & 0xFF == ord('q'):
                             print("Quit key pressed!")
                             done = True
+                    except cv2.error:
+                        # If display is not available, just collect frames
+                        if not self.record_video:
+                            self.video_frames.append(frame)
+                # For rgb_array mode, frames are collected for video recording
+                elif not self.record_video:
+                    # If not recording, we can still collect frames silently
+                    pass
             
             # Print progress
             if episode_length % 50 == 0:
                 print(f"Step {episode_length}, Reward: {episode_reward:.2f}")
         
-        # Save video if recording
+        # Save video if recording and path is set
         if self.record_video and self.video_frames:
+            if self.video_path is None:
+                # Generate default video path if not provided
+                self.video_path = f"{self.env_id}_episode.mp4"
             self._save_video()
         
         episode_stats = {
@@ -238,6 +293,11 @@ class MetaWorldRenderer:
     def _save_video(self):
         """Save recorded video frames to file."""
         if not self.video_frames:
+            print("No frames to save.")
+            return
+        
+        if self.video_path is None:
+            print("Warning: video_path is None, cannot save video.")
             return
         
         print(f"Saving video to: {self.video_path}")
@@ -249,12 +309,16 @@ class MetaWorldRenderer:
         fourcc = cv2.VideoWriter_fourcc(*'mp4v')
         out = cv2.VideoWriter(self.video_path, fourcc, 30.0, (width, height))
         
+        if not out.isOpened():
+            print(f"Error: Could not open video file for writing: {self.video_path}")
+            return
+        
         # Write frames
         for frame in self.video_frames:
             out.write(frame)
         
         out.release()
-        print(f"Video saved successfully: {self.video_path}")
+        print(f"Video saved successfully: {self.video_path} ({len(self.video_frames)} frames)")
     
     def render_multiple_episodes(self, num_episodes: int = 5, deterministic: bool = True) -> Dict[str, Any]:
         """Render multiple episodes and collect statistics."""

@@ -5,7 +5,7 @@
 #SBATCH --cpus-per-task=1
 #SBATCH --mail-user=yingyue3@ualberta.ca
 #SBATCH --mail-type=ALL
-#SBATCH --job-name=metaworld_exp
+#SBATCH --job-name=metaworld_gpt-4_0
 
 module load StdEnv/2023
 module load python/3.10
@@ -13,8 +13,9 @@ module load mujoco/3.0.1
 
 source /home/yingyue/scratch/metavenv/bin/activate
 
+wandb offline
 
 python ./run_metaworld/sac.py --env_id button-press-v3  \
         --train_num 8 --eval_num 5 --eval_freq 16_000 --max_episode_steps 500 \
         --train_max_steps 1_000_000 --seed 12345 --exp_name zero-shot \
-        --reward_path ./reward_generation/results/gemini-2.5-flash/metaworld-zeroshot/button-press-v3/specific.py
+        --reward_path ./reward_generation/results/gpt-4/metaworld-zeroshot/button-press-v3/specific.py

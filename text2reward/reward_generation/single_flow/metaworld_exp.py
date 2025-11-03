@@ -1,7 +1,8 @@
-import os, argparse
+import os, argparse, sys
 
-from reward_generation import ZeroShotGenerator
-from MetaworldPrompt import METAWORLD_PROMPT
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from single_flow.reward_generation import ZeroShotGenerator
+from classlike_prompt.MetaworldPrompt import METAWORLD_PROMPT
 
 instruction_mapping = {
     "window-open-v3": "Push and open a sliding window by its handle.",
