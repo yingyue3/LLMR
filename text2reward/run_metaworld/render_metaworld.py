@@ -124,7 +124,7 @@ class MetaWorldRenderer:
         # Video recording settings
         self.video_writer = None
         self.video_frames = []
-        self.record_video = True
+        self.record_video = False
         self.video_path = None
         
     def setup_environment(self):
@@ -324,6 +324,14 @@ class MetaWorldRenderer:
         """Render multiple episodes and collect statistics."""
         print(f"Rendering {num_episodes} episodes...")
         
+        # Ensure environment is set up
+        if self.env is None:
+            self.setup_environment()
+        
+        # Ensure model is loaded if path is provided
+        if self.model is None and self.model_path:
+            self.load_model(self.model_path)
+        
         all_rewards = []
         all_lengths = []
         success_count = 0
@@ -331,9 +339,11 @@ class MetaWorldRenderer:
         for episode in range(num_episodes):
             print(f"\n--- Episode {episode + 1}/{num_episodes} ---")
             
-            # Reset environment for new episode
-            self.env.reset()
+            # Clear video frames for new episode if recording separately per episode
+            if self.record_video and episode > 0:
+                self.video_frames = []
             
+            # render_episode handles the reset internally
             episode_stats = self.render_episode(deterministic=deterministic)
             
             all_rewards.append(episode_stats["episode_reward"])

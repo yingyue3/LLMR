@@ -7,7 +7,7 @@ module load opencv/4.10.0
 module load gcc
 
 # Isaac Sim Install
-https://isaac-sim.github.io/IsaacLab/main/source/setup/installation/pip_installation.html
+https://docs.isaacsim.omniverse.nvidia.com/4.5.0/installation/install_python.html
 
 virtualenv $your_env_name
 source $your_env_name/bin/activate

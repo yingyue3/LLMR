@@ -19,41 +19,67 @@ import wandb
 import argparse
 from wandb.integration.sb3 import WandbCallback
 from stable_baselines3 import SAC
-from stable_baselines3.common.vec_env import SubprocVecEnv, VecMonitor
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecMonitor
 from stable_baselines3.common.utils import set_random_seed
 from stable_baselines3.common.callbacks import EvalCallback, CheckpointCallback
 from stable_baselines3.common.evaluation import evaluate_policy
+from stable_baselines3.common.env_util import make_vec_env
 sys.path.append("..")
 # from rlkit.envs.wrappers import NormalizedBoxEnv
 
 
 class ContinuousTaskWrapper(gym.Wrapper):
-    def __init__(self, env, max_episode_steps: int) -> None:
+    def __init__(self, env, max_episode_steps: int, use_dense_reward: bool = False) -> None:
         super().__init__(env)
         self._elapsed_steps = 0
         self.pre_obs = None
         self._max_episode_steps = max_episode_steps
+        self._use_dense_reward = use_dense_reward
 
-    def reset(self):
+    def __getattr__(self, name):
+        try:
+            return super().__getattribute__(name)
+        except AttributeError:
+            pass
+
+        env = super().__getattribute__("env")
+        if hasattr(env, name):
+            return getattr(env, name)
+
+        unwrapped = getattr(env, "unwrapped", None)
+        if unwrapped is not None and hasattr(unwrapped, name):
+            return getattr(unwrapped, name)
+
+        raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'")
+
+    def reset(self, *, seed: int | None = None, options: dict | None = None):
         self._elapsed_steps = 0
-        self.pre_obs = super().reset()
+        self.pre_obs = super().reset(seed=seed, options=options)
         return self.pre_obs
     
     def compute_dense_reward(self, action, obs):
         assert (0)
 
     def step(self, action):
-        ob, rew, done, info = super().step(action)
-        if args.reward_path is not None:
-            rew = self.compute_dense_reward(action, ob)  # TODO: uncomment this line
+        obs, reward, terminated, truncated, info = self.env.step(action)
+
+        if self._use_dense_reward:
+            try:
+                reward = float(self.compute_dense_reward(action, obs))
+            except Exception as e:
+                # Surface errors early when running SubprocVecEnv
+                raise RuntimeError(f"dense reward failed: {e}")
+
         self._elapsed_steps += 1
-        if self._elapsed_steps >= self._max_episode_steps:
-            done = True
+        if self._elapsed_steps >= self._max_episode_steps and not (terminated or truncated):
+            truncated = True
+            info = dict(info)
             info["TimeLimit.truncated"] = True
         else:
-            done = False
-            info["TimeLimit.truncated"] = False
-        return ob, rew, done, info
+            info.setdefault("TimeLimit.truncated", False)
+
+        self._prev_obs = np.array(obs, copy=True)
+        return obs, reward, terminated, truncated, info
 
 
 class SuccessInfoWrapper(gym.Wrapper):
@@ -65,24 +91,25 @@ class SuccessInfoWrapper(gym.Wrapper):
         return ob, rew, done, info
 
 
-def make_env(env_id, max_episode_steps: int = None, record_dir: str = None):
+def make_env(env_id, max_episode_steps: int = None, record_dir: str = None, use_dense_reward: bool = False):
     def _init() -> gym.Env:
-        try:
-            # Try gymnasium API first (for newer MetaWorld versions)
-            env = gym.make(f"Meta-World/MT1", env_name=env_id)
-        except:
-            env_cls = ALL_V3_ENVIRONMENTS[env_id]
-            env = env_cls()
-            env._freeze_rand_vec = False
-            env._set_task_called = True
+        # try:
+        #     # Try gymnasium API first (for newer MetaWorld versions)
+        #     env = gym.make(f"Meta-World/MT1", env_name=env_id)
+        # except:
+        # env_cls = ALL_V3_ENVIRONMENTS[env_id]
+        # env = env_cls()
+        env = gym.make(f"Meta-World/MT1", env_name=env_id)
+        env._freeze_rand_vec = False
+        env._set_task_called = True
 
-            # env = NormalizedBoxEnv(env)
+        # env = NormalizedBoxEnv(env)
 
-            if max_episode_steps is not None:
-                env = ContinuousTaskWrapper(env, max_episode_steps)
-            if record_dir is not None:
-                env = ContinuousTaskWrapper(env, env.max_path_length)
-                env = SuccessInfoWrapper(env)
+        if max_episode_steps is not None:
+            env = ContinuousTaskWrapper(env, max_episode_steps, use_dense_reward=use_dense_reward)
+        if record_dir is not None:
+            env = ContinuousTaskWrapper(env, max_episode_steps, use_dense_reward=use_dense_reward)
+            env = SuccessInfoWrapper(env)
         return env
 
     return _init
@@ -106,6 +133,7 @@ if __name__ == '__main__':
 
     args = parser.parse_args()
 
+    use_dense_reward = False
     if args.reward_path is not None:
         with open(args.reward_path, "r") as f:
             reward_code_str = f.read()
@@ -113,6 +141,8 @@ if __name__ == '__main__':
         exec(reward_code_str, namespace)
         new_function = namespace['compute_dense_reward']
         ContinuousTaskWrapper.compute_dense_reward = new_function
+        use_dense_reward = True
+        
 
     if args.env_id not in ALL_V3_ENVIRONMENTS.keys():
         print("Please specify a valid environment!")
@@ -130,13 +160,20 @@ if __name__ == '__main__':
 
 
     # set up eval environment
-    eval_env = SubprocVecEnv([make_env(args.env_id, record_dir="logs/videos") for i in range(args.eval_num)])
+    # eval_env_fns = [make_env(args.env_id, max_episode_steps=args.max_episode_steps, record_dir="logs/videos", use_dense_reward=use_dense_reward) for _ in range(args.eval_num)]
+    # eval_env = DummyVecEnv(eval_env_fns)
+    # eval_env = VecMonitor(eval_env)
+    eval_env = make_vec_env(make_env(args.env_id, max_episode_steps=args.max_episode_steps, record_dir="logs/videos", use_dense_reward=use_dense_reward), n_envs=args.eval_num, vec_env_cls=DummyVecEnv)
     eval_env = VecMonitor(eval_env)
     eval_env.seed(args.seed)
     eval_env.reset()
 
     # set up training environment
-    env = SubprocVecEnv([make_env(args.env_id, max_episode_steps=args.max_episode_steps) for i in range(args.train_num)])
+
+    # train_env_fns = [make_env(args.env_id, max_episode_steps=args.max_episode_steps, use_dense_reward=use_dense_reward) for _ in range(args.train_num)]
+    # env = DummyVecEnv(train_env_fns)
+    # env = VecMonitor(env)
+    env = make_vec_env(make_env(args.env_id, max_episode_steps=args.max_episode_steps, use_dense_reward=use_dense_reward), n_envs=args.train_num, vec_env_cls=DummyVecEnv)
     env = VecMonitor(env)
     env.seed(args.seed)
     obs = env.reset()
@@ -150,7 +187,7 @@ if __name__ == '__main__':
     # set up sac algorithm
     policy_kwargs = dict(net_arch=[256, 256, 256])
     model = SAC("MlpPolicy", env, policy_kwargs=policy_kwargs, verbose=1, batch_size=512, gamma=0.99, target_update_interval=2,
-                learning_rate=0.0003, tau=0.005, learning_starts=4000, ent_coef='auto_0.1', tensorboard_log="./logs"))
+                learning_rate=0.0003, tau=0.005, learning_starts=4000, ent_coef='auto_0.1', tensorboard_log="./logs")
     model.learn(args.train_max_steps, callback=[eval_callback, WandbCallback(verbose=2)])
     model.save("./logs/latest_model_" + args.env_id[:-2] + args.exp_name + args.model_name)
 
